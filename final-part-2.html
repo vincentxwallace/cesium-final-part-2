@@ -1,0 +1,910 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Interactive Satellite Contact Planner and Image Processing Simulator</title>
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <script src="https://unpkg.com/satellite.js@5.0.0/dist/satellite.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
+    <style>
+      .overlay {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        background: rgba(0,0,0,0.65);
+        color: #ffffff;
+        padding: 8px;
+        border-radius: 6px;
+        font-family: sans-serif;
+        z-index: 2;
+        font-size: 12px;
+        width: 310px;
+        max-height: 75vh;
+        overflow-y: auto;
+      }
+      html, body, #cesiumContainer {
+        width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
+      }
+      .cesium-viewer-infoBoxContainer { display: none !important; }
+      .satelliteRow { display:flex; align-items:center; gap:5px; margin-top:5px; }
+      .satelliteName { flex:1; overflow-wrap:anywhere; }
+      #status { margin-top:8px; color:#ffdd77; }
+      #searchResults { width:100%; margin-top:5px; }
+      #stationSelect { width:100%; margin:4px 0; }
+      details summary { cursor:pointer; font-weight:bold; }
+      .linkRow { display:flex; justify-content:space-between; align-items:center; margin:3px 0; }
+      .linkRow input { width:100px; }
+    </style>
+  </head>
+  <body>
+    <div id="cesiumContainer"></div>
+    <div class="overlay">
+      CesiumJS Certification<br>
+      <br>
+      <!-- INPUT EDITS BELOW: author name -->
+      Written by Vincent Wallace<br>
+      <div style="margin-top:8px;line-height:1.6">
+        <strong>Interactive Satellite Contact Planner and Image Processing Simulator</strong><br>
+        KSAT Ground Station Network (19 stations)<br>
+        Simulation Date: <input id="simulationDate" type="date"><br>
+        Start Time (UTC): <input id="simulationTime" type="time" value="12:00:00" step="1"><br>
+        <button id="applyDate">Apply Date and Time</button><br>
+        Elevation Mask: <input id="elevationMask" type="number" value="10" min="0" max="90" step="1" style="width:45px">°<br>
+        Elliptical two-body orbits<br>
+        Orbital data: Local Database<br>
+        <hr>
+        <strong>Add Satellite</strong><br>
+        <input id="satelliteSearch" placeholder="Satellite name or NORAD ID" style="width:215px">
+        <button id="searchButton">Search</button><br>
+        <select id="searchResults" style="display:none"></select>
+        <button id="addButton" style="display:none">Add Satellite</button>
+        <hr>
+        <strong>Loaded Satellites (<span id="satelliteCount">0</span>)</strong>
+        <div id="satelliteList"></div>
+        <br>
+        <details>
+          <summary>Ground Stations (19)</summary>
+          <select id="stationSelect"></select>
+          <button id="stationButton">Station: lookAt</button>
+        </details>
+        <hr>
+        <details>
+          <summary>Link Parameters</summary>
+          <div class="linkRow">TX Power (W): <input id="tx_w" type="number" step="any" value="50" min="0"></div>
+          <div class="linkRow">TX Gain (dB): <input id="tx_gain_db" type="number" step="any" value="10"></div>
+          <div class="linkRow">Freq (MHz): <input id="freq_mhz" type="number" step="any" value="2400" min="0.001"></div>
+          <div class="linkRow">RX Gain (dB): <input id="rx_gain_db" type="number" step="any" value="15"></div>
+          <div class="linkRow">Noise N0 (J): <input id="n0_j" type="number" step="any" value="1e-20" min="1e-30"></div>
+          <div class="linkRow">BW (MHz): <input id="bw_mhz" type="number" step="any" value="1" min="0.001"></div>
+        </details>
+        <details>
+          <summary>Camera and Image Processing</summary>
+          <div>Imaging satellite (LEO):</div>
+          <select id="imagingSatellite" style="width:100%"><option value="">Off</option></select>
+          <label><input id="showFootprint" type="checkbox" checked> Show camera footprint</label><br>
+          <label><input id="processTiles" type="checkbox"> Capture and process tiles</label>
+          <div class="linkRow">Pixel size (&mu;m): <input id="pixsize" type="number" value="5" min="1" max="20" step="0.1"></div>
+          <div class="linkRow">Pixels across track: <input id="p_width" type="number" value="4096" min="256" max="16384" step="1"></div>
+          <div class="linkRow">Pixels along track: <input id="p_height" type="number" value="4096" min="256" max="16384" step="1"></div>
+          <div class="linkRow">Focal length (m): <input id="focal" type="number" value="0.2" min="0.001" max="2" step="0.001"></div>
+          <div class="linkRow">Billion ops/tile: <input id="opCount" type="number" value="1.4" min="0.000001" max="1000000" step="any"></div>
+          <div class="linkRow">Processor (GOPS): <input id="gops" type="number" value="2.8" min="0.000001" max="1000000" step="any"></div>
+          <div class="linkRow">Tile rows: <input id="tileRows" type="number" value="4" min="1" max="16" step="1"></div>
+          <div class="linkRow">Tile columns: <input id="tileCols" type="number" value="4" min="1" max="16" step="1"></div>
+          <button id="applyImaging">Apply Imaging Parameters</button>
+          <button id="clearImaging">Clear Frames</button>
+          <div id="imagingInfo" style="white-space:pre-line;margin-top:5px;line-height:1.4" aria-live="off">Select a loaded LEO satellite.</div>
+          <div>Yellow: current view. Violet: captured. Blue: processed.</div>
+          <small>Hypothetical nadir-pointing camera; not actual sensor specifications. Tile processing is simulated; only recent tiles are shown.</small>
+        </details>
+        <hr>
+        <button id="unlockButton">Unlock Camera</button>
+        <hr>
+        Dashed teal lines connect satellites to their closest visible station.<br>
+        Click a spacecraft model or use its camera button to view orbital data.
+        <div id="status"></div>
+        <a href="https://github.com/Flowm/satvis-3d-models" target="_blank" rel="noopener" style="color:#99ccff">Satvis 3D model repository</a>
+      </div>
+    </div>
+    <!-- Selected spacecraft orbital information -->
+    <div id="orbitInfo" style="display:none;position:absolute;top:44px;right:10px;z-index:3;background:#333;color:white;padding:10px;max-width:400px;max-height:75vh;overflow-y:auto">
+      <b id="orbitInfoTitle">Satellite information</b>
+      <button id="closeOrbitInfo" style="font-size:12px;padding:0 4px">×</button>
+      <table id="orbitInfoBody" border="1" cellpadding="2"></table>
+      <div id="epochWarning" style="margin-top:8px;font-size:12px"></div>
+      <details>
+        <summary>Current Communication Link</summary>
+        <table border="1" cellpadding="2">
+          <tr><td>Ground station</td><td id="linkStation">None</td></tr>
+          <tr><td>Slant range</td><td id="linkRange">--</td></tr>
+          <tr><td>Elevation</td><td id="linkElevation">--</td></tr>
+          <tr><td>Max bitrate</td><td id="linkBitrate">0 bps</td></tr>
+        </table>
+      </details>
+    </div>
+    <script type="module">
+      // INPUT EDITS BELOW: Cesium access token
+      Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJub25jZSI6IllNOWlQYmxyQnVraDByOEwiLCJqdGkiOiI4NTI3ZWI0MS00YTcwLTRlNTctYTYzOC0wMDRmOTA4OTU0NmQiLCJpZCI6NDk3OTM0LCJzdWIiOiJ2aW5jZW50d2FsbGFjZSIsImlzcyI6Imh0dHBzOi8vYXBpLmNlc2l1bS5jb20iLCJhdWQiOiJJbnRlcmFjdGl2ZSBTYXRlbGxpdGUgQ29udGFjdCBQbGFubmVyIiwiaWF0IjoxNzk2NzgzNzEyfQ.Wg_2KFdFluYxu6-QynUQhwJr6B5A0oX_0oGXMPCUVDw';
+      const viewer = new Cesium.Viewer("cesiumContainer", {
+        shouldAnimate: true
+      });
+      viewer.scene.globe.enableLighting = true;
+      viewer.scene.setTerrain(Cesium.Terrain.fromWorldTerrain());
+      // INPUT EDITS BELOW: your computer-aided space mission analysis app
+      // Physical constants
+      const mu = 398600.4418;
+      const R_E_KM = 6378.137;
+      const DAY = 86400;
+      let elevationMask = 10;
+      const $ = id => document.getElementById(id);
+      const setStatus = message => $('status').textContent=message;
+      // Local orbital database and Satvis models
+      const SATVIS_URL = 'https://raw.githubusercontent.com/Flowm/satvis-3d-models/main/';
+      const MODEL_URL = 'https://media.githubusercontent.com/media/Flowm/satvis-3d-models/main/public/';
+      let modelManifest = [], searchResults = [], localDatabase = [];
+      const satellites = [];
+      const colors = [Cesium.Color.RED,Cesium.Color.YELLOW,Cesium.Color.LIME,
+        Cesium.Color.CYAN,Cesium.Color.MAGENTA,Cesium.Color.ORANGE,
+        Cesium.Color.WHITE,Cesium.Color.DEEPSKYBLUE,Cesium.Color.VIOLET];
+      let colorIndex = 3;
+      // Default satellites and original local models
+      const defaults = [
+        {id:25544,name:'ISS',model:'Models/International Space Station (ISS) (B).glb',
+          camera:'track',color:colors[0]},
+        {id:28485,name:'NASA Swift Observatory',model:'Models/Swift.glb',
+          camera:'zoomTo',color:colors[1]},
+        {id:25994,name:'NASA Terra',model:'Models/Terra.glb',
+          camera:'flyTo',color:colors[2]}
+      ];
+      // 24-hour simulation starting on October 23, 2026
+      $('simulationDate').value = '2026-10-23';
+      let start = Cesium.JulianDate.fromIso8601($('simulationDate').value+'T12:00:00Z');
+      const timeAt = t => Cesium.JulianDate.addSeconds(start,t,new Cesium.JulianDate());
+      function initializeClock() {
+        viewer.clock.startTime = start.clone();
+        viewer.clock.stopTime = timeAt(DAY);
+        viewer.clock.currentTime = start.clone();
+        viewer.clock.clockRange = Cesium.ClockRange.LOOP_STOP;
+        viewer.clock.multiplier = 10;
+        viewer.timeline.zoomTo(start,viewer.clock.stopTime);
+      }
+      initializeClock();
+      // Greenwich mean sidereal angle, UTC approximately UT1
+      function getSiderealAngle(time) {
+        const jd = Cesium.JulianDate.toDate(time).getTime()/86400000+2440587.5;
+        const T = (jd-2451545.0)/36525;
+        const thetaSec = 67310.54841+(876600*3600+8640184.812866)*T
+          +0.093104*T**2-6.2e-6*T**3;
+        return (thetaSec*2*Math.PI/86400)%(2*Math.PI);
+      }
+      // Convert ECI-components (in km) to ECEF (in m)
+      function eciToCesium(eci,time) {
+        const theta=getSiderealAngle(time);
+        const c=Math.cos(theta), s=Math.sin(theta);
+        return new Cesium.Cartesian3(
+          1000*(eci.x*c+eci.y*s),1000*(-eci.x*s+eci.y*c),1000*eci.z);
+      }
+      // Newton-Raphson solution of Kepler's equation
+      function solveKepler(M,e,tol=1e-12,itermax=100) {
+        M=((M%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
+        let E=e<0.8?M:Math.PI;
+        let delta=1, iternum=0;
+        while(Math.abs(delta)>tol && iternum<itermax) {
+          delta=(E-e*Math.sin(E)-M)/(1-e*Math.cos(E));
+          E-=delta;
+          iternum++;
+        }
+        return E;
+      }
+      // Converting elliptical two-body orbital elements to ECI-components (in km)
+      function KeplerToECI(orbit,t) {
+        const M=orbit.M0+Math.sqrt(mu/orbit.a**3)*t;
+        const E=solveKepler(M,orbit.e);
+        const r=orbit.a*(1-orbit.e*Math.cos(E));
+        const nu=Math.atan2(Math.sqrt(1-orbit.e**2)*Math.sin(E),Math.cos(E)-orbit.e);
+        const u=orbit.argPerigee+nu;
+        const O=orbit.raan, i=Cesium.Math.toRadians(orbit.iDeg);
+        return {
+          x:r*(Math.cos(O)*Math.cos(u)-Math.sin(O)*Math.cos(i)*Math.sin(u)),
+          y:r*(Math.sin(O)*Math.cos(u)+Math.cos(O)*Math.cos(i)*Math.sin(u)),
+          z:r*Math.sin(i)*Math.sin(u)
+        };
+      }
+      function period(a) { return 2*Math.PI*Math.sqrt(a**3/mu); }
+      // Load the local orbital database
+      async function loadLocalDatabase() {
+        try {
+          const response=await fetch('active.json');
+          if(!response.ok) throw new Error('Local database unavailable.');
+          const data=await response.json();
+          if(!Array.isArray(data)) throw new Error('Invalid local database.');
+          localDatabase=data;
+        } catch(error) {
+          console.warn(error);
+          localDatabase=[];
+        }
+      }
+      // Search the local orbital database by name or NORAD ID
+      function searchOrbitalData(query) {
+        query=query.trim().toUpperCase();
+        const byID=/^\d+$/.test(query);
+        return localDatabase.filter(d=>byID?
+          Number(d.NORAD_CAT_ID)===Number(query):
+          String(d.OBJECT_NAME).toUpperCase().includes(query))
+          .map(d=>({...d,source:'Local active.json'}));
+      }
+      // Prepare the orbital elements for the selected simulation date
+      function prepareOrbit(s) {
+        const d=s.data;
+        const epochText=String(d.EPOCH);
+        s.epoch=new Date(/(Z|[+-]\d{2}:\d{2})$/i.test(epochText)?epochText:epochText+'Z');
+        const elapsed=Cesium.JulianDate.secondsDifference(start,Cesium.JulianDate.fromDate(s.epoch));
+        s.iDeg=Number(d.INCLINATION);
+        s.raanDeg=Number(d.RA_OF_ASC_NODE);
+        s.e=Number(d.ECCENTRICITY);
+        const n=Number(d.MEAN_MOTION)*2*Math.PI/DAY;
+        if(!Number.isFinite(n) || n<=0 || !Number.isFinite(s.e) || s.e<0 || s.e>=1)
+          throw new Error('Invalid orbital elements.');
+        s.a=(mu/n**2)**(1/3);
+        s.orbit={a:s.a,e:s.e,iDeg:s.iDeg,raan:Cesium.Math.toRadians(s.raanDeg),
+          argPerigee:Cesium.Math.toRadians(Number(d.ARG_OF_PERICENTER)),
+          M0:Cesium.Math.toRadians(Number(d.MEAN_ANOMALY))+n*elapsed};
+        const apogee=s.a*(1+s.e)-R_E_KM, perigee=s.a*(1-s.e)-R_E_KM;
+        const hours=period(s.a)/3600;
+        s.kind=Math.abs(hours-23.934)<0.25 && s.e<0.05 && s.iDeg<5?'GEO':
+          Math.abs(hours-23.934)<0.25?'GSO':apogee<2000?'LEO':
+          s.e>0.25?'HEO':perigee>=2000 && apogee<35786?'MEO':'Other';
+      }
+      // Retrieve the Satvis model database
+      async function loadModelManifest() {
+        try {
+          const response=await fetch(SATVIS_URL+'models.yaml');
+          if(response.ok) modelManifest=jsyaml.load(await response.text()).models||[];
+        } catch(error) {console.warn('Satvis manifest unavailable.',error);}
+      }
+      // Check that a valid GLB model is available
+      async function modelAvailable(url) {
+        try {
+          const response=await fetch(url);
+          if(!response.ok) return false;
+          const buffer=await response.arrayBuffer();
+          if(buffer.byteLength<12) return false;
+          const header=new DataView(buffer);
+          return header.getUint32(0,true)===0x46546C67 &&
+            header.getUint32(4,true)===2 &&
+            header.getUint32(8,true)===buffer.byteLength;
+        } catch(error) {return false;}
+      }
+      // Find a spacecraft-specific model or use a generic model
+      async function findModel(s) {
+        const original=defaults.find(d=>d.id===s.id);
+        if(original && await modelAvailable(original.model))
+          return {uri:original.model,type:'Spacecraft-specific (local)',
+            credit:'Original NASA model',license:'See original source'};
+        const match=modelManifest.find(m=>m.satellites?.some(d=>Number(d.noradId)===s.id));
+        if(match) {
+          const file=match.lods?.[0]?.file||match.file;
+          if(file) {
+            const url=MODEL_URL+file.split('/').map(encodeURIComponent).join('/');
+            if(await modelAvailable(url))
+              return {uri:url,type:file.startsWith('generic/')?'Mapped generic design':
+                match.satellites.length>1?'Shared spacecraft design':'Spacecraft-specific',
+                credit:match.credit||'Satvis',license:match.license||'See Satvis repository'};
+          }
+        }
+        if(await modelAvailable('Models/Generic.glb'))
+          return {uri:'Models/Generic.glb',type:'Generic spacecraft illustration',
+            credit:'NASA 3D Resources',license:'See NASA model source'};
+        return {uri:null,type:'Point representation',credit:'None',license:'Not applicable'};
+      }
+      // add KSAT ground stations (coordinates are approximate)
+      // see https://www.ksat.no/ground-network-services/the-ksat-global-ground-station-network/
+      // nearby stations are omitted to reduce computation time
+      const groundStations = [
+        // antarctica
+        { name: "Troll, Antarctica", lon: 2.5333, lat: -72.0167, alt: 1270 },
+        // south america
+        { name: "Cordoba, Argentina", lon: -64.46091, lat: -31.52291, alt: 440 },
+        { name: "Punta Arenas, Chile", lon: -70.91707, lat: -53.16383, alt: 28 },
+        { name: "Panama", lon: -79.51987, lat: 8.9823792, alt: 0 },
+        // north america
+        { name: "Fairbanks, Alaska", lon: -147.77675, lat: 64.835365, alt: 0 },
+        { name: "Los Angeles, California", lon: -118.243683, lat: 34.052235, alt: 0 },
+        { name: "Hawaii, United States", lon: -157.85833, lat: 21.3069444, alt: 0 },
+        // europe, the arctic, and the north atlantic
+        { name: "Nemea, Greece", lon: 22.662742, lat: 37.820767, alt: 0 },
+        { name: "Puertollano, Spain", lon: -4.112146, lat: 38.686035, alt: 0 },
+        { name: "Azores, Portugal", lon: -25.68059, lat: 37.74283, alt: 0 },
+        { name: "Nuuk, Greenland", lon: -51.7216, lat: 64.1835, alt: 0 },
+        { name: "Svalbard, Norway", lon: 15.64689, lat: 78.22334, alt: 500 },
+        // africa
+        { name: "Mauritius", lon: 57.501222, lat: -20.160891, alt: 0 },
+        { name: "Hartebeesthoek, South Africa", lon: 27.685393, lat: -25.889751, alt: 1406.822 },
+        // asia and oceania
+        { name: "Bangalore, India", lon: 77.512, lat: 13.034, alt: 823 },
+        { name: "Tokyo, Japan", lon: 139.69222, lat: 35.68972, alt: 0 },
+        { name: "Singapore", lon: 103.8198, lat: 1.3521, alt: 0 },
+        { name: "Dubai, United Arab Emirates", lon: 55.296249, lat: 25.276987, alt: 0 },
+        { name: "Awarua, New Zealand", lon: 168.3600, lat: -46.4940, alt: 30 }
+      ];
+      // add ground stations to the Cesium viewer
+      groundStations.forEach((gs,i) => {
+        $('stationSelect').add(new Option(gs.name,i));
+        viewer.entities.add({
+          name: gs.name,
+          position: Cesium.Cartesian3.fromDegrees(gs.lon, gs.lat, gs.alt),
+          point: {
+            pixelSize: 10,
+            color: Cesium.Color.CYAN,
+            outlineColor: Cesium.Color.BLACK,
+            outlineWidth: 1
+          },
+          label: {
+            text: `KSAT - ${gs.name}`,
+            font: "14px sans-serif",
+            fillColor: Cesium.Color.WHITE,
+            outlineColor: Cesium.Color.BLACK,
+            outlineWidth: 2,
+            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+            verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+            pixelOffset: new Cesium.Cartesian2(0, -12)
+          }
+        });
+      });
+      function readInputNumber(id, fallback) {
+        const el = document.getElementById(id);
+        if (!el) return fallback;
+        const v = parseFloat(el.value);
+        if (!Number.isFinite(v)) return fallback;
+        // clamp to the input's min, if any, so that zero or negative values cannot break the link budget
+        return el.min === '' ? v : Math.max(v, Number(el.min));
+      }
+      function dbToCoeff(db) {
+        return Math.pow(10.0, db / 10.0);
+      }
+      // calculate the maximum bitrate
+      function computeMaxBitrate(
+        tx_w,
+        tx_gain_db,
+        freq_hz,
+        dist_km,
+        rx_gain_db,
+        n0_j,
+        bw_hz
+      ) {
+        const C = 2.99792458e8;
+        const l_l = dbToCoeff(-1.0); // line loss of -1 dB
+        const l_a = dbToCoeff(0.0); // atmospheric loss of 0 dB
+        // INPUT EDITS BELOW: link budget and max bitrate calculation
+        const P = tx_w;
+        const G_t = dbToCoeff(tx_gain_db);
+        const G_r = dbToCoeff(rx_gain_db);
+        const S = dist_km*1e3;
+        const B = bw_hz;
+        const N_0 = n0_j;
+        const lam = C/freq_hz;
+        const c = P*l_l*G_t*(lam/(4*Math.PI*S))**2*l_a*G_r;
+        const n = N_0*B;
+        const r_max = B*Math.log2(1+c/n);
+        return Math.floor(r_max);
+      }
+      // INPUT EDITS BELOW: station position, slant range, and elevation angle
+      function satElevationAndRange(posEcf, gs) {
+        const obsGd = {
+          latitude: satellite.degreesToRadians(gs.lat),
+          longitude: satellite.degreesToRadians(gs.lon),
+          height: gs.alt/1000
+        };
+        const obsEcf = satellite.geodeticToEcf(obsGd);
+        const lookAngles = satellite.ecfToLookAngles(obsGd, posEcf);
+        const rangeKm = lookAngles.rangeSat;
+        const elevDeg = lookAngles.elevation*180/Math.PI;
+        return { elevationDeg: elevDeg, rangeKm: rangeKm };
+      }
+      // Convert Cesium ECEF positions from meters to kilometers
+      function toEcfKm(pos) {
+        return {x:pos.x/1000,y:pos.y/1000,z:pos.z/1000};
+      }
+      // Choose the closest ground station above the adjustable elevation mask
+      function bestStation(posEcf) {
+        let best=null;
+        if(posEcf) groundStations.forEach(gs=>{
+          const info=satElevationAndRange(posEcf,gs);
+          // Skip stations below the elevation mask, then keep the shortest slant range
+          if(info.elevationDeg<elevationMask) return;
+          if(best===null || info.rangeKm<best.rangeKm)
+            best={gs,rangeKm:info.rangeKm,elevationDeg:info.elevationDeg};
+        });
+        return best;
+      }
+      // Maximum elevation across the entire ground station network
+      function elevation(s,t) {
+        const fixed=eciToCesium(KeplerToECI(s.orbit,t),timeAt(t));
+        const posEcf=toEcfKm(fixed);
+        return Math.max(...groundStations.map(gs=>satElevationAndRange(posEcf,gs).elevationDeg));
+      }
+      // Calculate network contact windows without double-counting overlapping contacts
+      function contacts(s) {
+        const windows=[];
+        let previous=elevation(s,0), begin=previous>=elevationMask?0:null, maxElev=previous;
+        for(let t=30;t<=DAY;t+=30) {
+          const current=elevation(s,t);
+          maxElev=Math.max(maxElev,current);
+          if((previous>=elevationMask)!==(current>=elevationMask)) {
+            const crossing=t-30+30*(elevationMask-previous)/(current-previous);
+            if(current>=elevationMask) begin=crossing;
+            else {windows.push([begin,crossing]);begin=null;}
+          }
+          previous=current;
+        }
+        if(begin!==null) windows.push([begin,DAY]);
+        const total=windows.reduce((sum,w)=>sum+w[1]-w[0],0)/60;
+        return {windows,total,maxElev};
+      }
+      // Create a spacecraft entity using the approach from blacksburg-horizon.html
+      function createSatelliteEntity(s) {
+        const samples=new Cesium.SampledPositionProperty();
+        for(let t=0;t<=DAY;t+=60) {
+          const time=timeAt(t);
+          samples.addSample(time,eciToCesium(KeplerToECI(s.orbit,t),time));
+        }
+        samples.setInterpolationOptions({interpolationAlgorithm:Cesium.LagrangePolynomialApproximation,interpolationDegree:5});
+        s.samples=samples;
+        return viewer.entities.add({
+          name:s.name,position:samples,
+          viewFrom:new Cesium.Cartesian3(0,-2000000,1000000),
+          model:s.model.uri?{uri:s.model.uri,minimumPixelSize:50}:undefined,
+          point:s.model.uri?undefined:{pixelSize:4,color:s.color},
+          label:{text:s.name,font:'14px sans-serif',fillColor:s.color,
+            pixelOffset:new Cesium.Cartesian2(28,-26)},
+          path:{show:true,leadTime:0,trailTime:period(s.a)/10,width:3,material:s.color}
+        });
+      }
+      // Create the spacecraft, orbit trajectory and contact line
+      function createGraphics(s) {
+        s.contacts=contacts(s);
+        s.entity=createSatelliteEntity(s);
+        const orbitPoints=[];
+        for(let k=0;k<=240;k++) orbitPoints.push(KeplerToECI(s.orbit,k*period(s.a)/240));
+        s.orbitEntity=viewer.entities.add({polyline:{
+          positions:new Cesium.CallbackProperty(time=>orbitPoints.map(p=>eciToCesium(p,time)),false),
+          width:1.5,material:s.color.withAlpha(0.5),arcType:Cesium.ArcType.NONE
+        }});
+        s.best=null;
+        s.bitrate=0;
+        s.contactEntity=viewer.entities.add({name:s.name+' link',polyline:{
+          positions:new Cesium.CallbackProperty(time=>{
+            const satPos=s.samples.getValue(time);
+            if(!satPos || !s.best) return [];
+            const gs=s.best.gs;
+            const gsPos=Cesium.Cartesian3.fromDegrees(gs.lon,gs.lat,gs.alt);
+            return [gsPos,satPos];
+          },false),
+          show:new Cesium.CallbackProperty(()=>s.best!==null,false),
+          arcType:Cesium.ArcType.NONE,width:3,
+          material:new Cesium.PolylineDashMaterialProperty({color:Cesium.Color.TEAL}),
+          depthFailMaterial:new Cesium.PolylineDashMaterialProperty({color:Cesium.Color.TEAL.withAlpha(0.6)})
+        }});
+      }
+      // Update the selected satellite's live communication information
+      function updateLinkInfo(s) {
+        const best=s.best;
+        $('linkStation').textContent=best?best.gs.name:'None';
+        $('linkRange').textContent=best?best.rangeKm.toFixed(1)+' km':'--';
+        $('linkElevation').textContent=best?best.elevationDeg.toFixed(1)+'°':'--';
+        $('linkBitrate').textContent=Number.isFinite(s.bitrate)?(s.bitrate/1e6).toFixed(3)+' Mbps':'Unavailable';
+      }
+      // Update links to the closest station above the elevation mask
+      function updateLinks() {
+        // Read communication parameters from Assignment 8
+        const tx_w=readInputNumber('tx_w',50);
+        const tx_gain_db=readInputNumber('tx_gain_db',10);
+        const freq_mhz=readInputNumber('freq_mhz',2400);
+        const freq_hz=freq_mhz*1.0e6;
+        const rx_gain_db=readInputNumber('rx_gain_db',15);
+        const n0_j=readInputNumber('n0_j',1e-20);
+        const bw_mhz=readInputNumber('bw_mhz',1);
+        const bw_hz=bw_mhz*1.0e6;
+        const time=viewer.clock.currentTime;
+        for(const s of satellites) {
+          const satPos=s.samples.getValue(time);
+          s.best=bestStation(satPos?toEcfKm(satPos):null);
+          s.bitrate=s.best?computeMaxBitrate(tx_w,tx_gain_db,freq_hz,s.best.rangeKm,rx_gain_db,n0_j,bw_hz):0;
+          // Display the maximum bitrate under the satellite name when connected
+          const label=s.best && Number.isFinite(s.bitrate)?`${s.name}\n${s.bitrate.toLocaleString()} bps`:s.name;
+          if(s.entity.label.text.getValue()!==label) s.entity.label.text=label;
+          if(viewer.selectedEntity===s.entity) updateLinkInfo(s);
+        }
+      }
+      // Remove the spacecraft and associated trajectories
+      function removeGraphics(s) {
+        viewer.entities.remove(s.entity);
+        viewer.entities.remove(s.orbitEntity);
+        viewer.entities.remove(s.contactEntity);
+      }
+      // Show selected spacecraft orbital information
+      function updateOrbitInfo(entity) {
+        const s=satellites.find(item=>item.entity===entity);
+        $('orbitInfo').style.display=s?'block':'none';
+        if(!s) return;
+        $('orbitInfoTitle').textContent=s.name;
+        const epoch=Cesium.JulianDate.fromDate(s.epoch);
+        const days=Cesium.JulianDate.secondsDifference(start,epoch)/DAY;
+        const separation=Math.max(Math.abs(days),Math.abs(days+1));
+        const rows=[
+          ['NORAD ID',s.id],
+          ['Orbit type',s.kind],
+          ['Semi-major axis',`${s.a.toFixed(1)} km`],
+          ['Perigee altitude',`${(s.a*(1-s.e)-R_E_KM).toFixed(1)} km`],
+          ['Apogee altitude',`${(s.a*(1+s.e)-R_E_KM).toFixed(1)} km`],
+          ['Eccentricity',s.e.toFixed(7)],
+          ['Inclination',`${s.iDeg.toFixed(3)}°`],
+          ['RAAN',`${s.raanDeg.toFixed(3)}°`],
+          ['Orbital period',`${(period(s.a)/3600).toFixed(3)} hours`],
+          ['Data source',s.source],
+          ['Orbital epoch',s.epoch.toISOString().slice(0,16).replace('T',' ')+' UTC'],
+          ['Elevation mask',`${elevationMask}°`],
+          ['24-hour network contacts',s.contacts.windows.length],
+          ['Total contact time',`${s.contacts.total.toFixed(1)} minutes`],
+          ['Maximum elevation',s.contacts.maxElev>=elevationMask?`${s.contacts.maxElev.toFixed(1)}°`:'No contact'],
+          ['3D model',s.model.type]
+        ];
+        $('orbitInfoBody').replaceChildren();
+        for(const [label,value] of rows) {
+          const row=$('orbitInfoBody').insertRow();
+          row.insertCell().textContent=label;
+          row.insertCell().textContent=value;
+        }
+        updateLinkInfo(s);
+        // Warn the user if the simulation is too far from the orbital epoch
+        const warning=$('epochWarning');
+        warning.style.color=separation<=1?'#77ff77':separation<=3?'#ffff66':separation<=7?'#ffbb55':'#ff7777';
+        warning.textContent=separation<=1?'Epoch separation within 1 day. Two-body approximation.':
+          separation<=3?'Caution: Epoch separation exceeds 1 day.':
+          separation<=7?'Warning: Orbital propagation accuracy may be reduced.':
+          'WARNING: Epoch separation exceeds 7 days. Predicted orbits and contacts may be inaccurate.';
+      }
+      viewer.selectedEntityChanged.addEventListener(updateOrbitInfo);
+      $('closeOrbitInfo').onclick=()=>viewer.selectedEntity=undefined;
+      // Camera control methods
+      let cameraRequest=0;
+      function stopTracking() {
+        cameraRequest++;
+        viewer.camera.cancelFlight();
+        viewer.trackedEntity=undefined;
+        viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+      }
+      async function trackSatellite(s) {
+        stopTracking();
+        const request=cameraRequest;
+        viewer.selectedEntity=s.entity;
+        const offset=new Cesium.HeadingPitchRange(0,Cesium.Math.toRadians(-25),2000000);
+        let success=true;
+        if(s.camera==='zoomTo') success=await viewer.zoomTo(s.entity,offset);
+        if(s.camera==='flyTo') success=await viewer.flyTo(s.entity,{duration:2,offset:offset});
+        if(success && request===cameraRequest && satellites.includes(s)) viewer.trackedEntity=s.entity;
+      }
+      // Update the satellite list and camera buttons
+      function updateSatelliteList() {
+        $('satelliteList').replaceChildren();
+        $('satelliteCount').textContent=satellites.length;
+        updateImagingSatellites();
+        for(const s of satellites) {
+          const row=document.createElement('div'), name=document.createElement('span');
+          const track=document.createElement('button'), remove=document.createElement('button');
+          row.className='satelliteRow';
+          name.className='satelliteName';
+          name.textContent=s.name;
+          name.style.color=s.color.toCssColorString();
+          track.textContent=s.camera;
+          track.onclick=()=>trackSatellite(s);
+          remove.textContent='×';
+          remove.onclick=()=>{
+            stopTracking();
+            if(viewer.selectedEntity===s.entity) viewer.selectedEntity=undefined;
+            removeGraphics(s);
+            satellites.splice(satellites.indexOf(s),1);
+            updateSatelliteList();
+            setStatus(s.name+' removed.');
+          };
+          row.append(name,track,remove);
+          $('satelliteList').appendChild(row);
+        }
+      }
+      // Add a spacecraft to the simulation
+      async function addSatellite(data,source=data.source||'Unknown') {
+        const id=Number(data.NORAD_CAT_ID);
+        if(satellites.some(s=>s.id===id)) {setStatus('Satellite already loaded.');return;}
+        const original=defaults.find(s=>s.id===id);
+        const s={id:id,data:data,source:source,name:original?.name||data.OBJECT_NAME,
+          camera:original?.camera||'track',color:original?.color||colors[colorIndex++%colors.length]};
+        s.model=await findModel(s);
+        if(satellites.some(item=>item.id===id)) return;
+        prepareOrbit(s);
+        createGraphics(s);
+        satellites.push(s);
+        updateLinks();
+        updateSatelliteList();
+        setStatus(s.name+' added using '+s.source+'.');
+      }
+      // Search the orbital database by satellite name or NORAD ID
+      $('searchButton').onclick=()=>{
+        const query=$('satelliteSearch').value.trim();
+        if(!query) return;
+        $('searchButton').disabled=true;
+        $('searchResults').style.display='none';
+        $('addButton').style.display='none';
+        setStatus('Searching orbital database...');
+        try {
+          searchResults=searchOrbitalData(query);
+          $('searchResults').replaceChildren();
+          searchResults.forEach((d,i)=>$('searchResults').add(new Option(d.OBJECT_NAME+' ('+d.NORAD_CAT_ID+')',i)));
+          $('searchResults').style.display=searchResults.length?'block':'none';
+          $('addButton').style.display=searchResults.length?'inline-block':'none';
+          setStatus(searchResults.length+' matching satellite(s) found.'+
+            (searchResults.length?' Source: '+searchResults[0].source: ''));
+        } catch(error) {setStatus(error.message);}
+        finally {$('searchButton').disabled=false;}
+      };
+      $('satelliteSearch').onkeydown=e=>{if(e.key==='Enter' && !$('searchButton').disabled) $('searchButton').click();};
+      $('addButton').onclick=async()=>{
+        const data=searchResults[Number($('searchResults').value)];
+        if(!data) return;
+        $('addButton').disabled=true;
+        setStatus('Loading spacecraft model...');
+        try {await addSatellite(data);}
+        catch(error) {setStatus(error.message);}
+        finally {$('addButton').disabled=false;}
+      };
+      // Update elevation mask and ground station contacts
+      $('elevationMask').onchange=()=>{
+        const input=$('elevationMask');
+        if(input.value==='' || !input.validity.valid) {input.value=elevationMask;return;}
+        elevationMask=Number(input.value);
+        for(const s of satellites) s.contacts=contacts(s);
+        updateLinks();
+        updateOrbitInfo(viewer.selectedEntity);
+      };
+      // Update simulation date and time
+      $('applyDate').onclick=()=>{
+        const date=$('simulationDate').value, time=$('simulationTime').value;
+        if(!date || !time) {setStatus('Enter a valid date and time.');return;}
+        let newStart;
+        try {newStart=Cesium.JulianDate.fromIso8601(date+'T'+time+(time.length===5?':00':'')+'Z');}
+        catch(error) {setStatus('Invalid date or time.');return;}
+        const selected=satellites.find(s=>s.entity===viewer.selectedEntity);
+        const tracked=satellites.find(s=>s.entity===viewer.trackedEntity);
+        stopTracking();
+        viewer.selectedEntity=undefined;
+        clearFrames();
+        start=newStart;
+        initializeClock();
+        for(const s of satellites) {
+          removeGraphics(s);
+          prepareOrbit(s);
+          createGraphics(s);
+        }
+        updateLinks();
+        if(selected) viewer.selectedEntity=selected.entity;
+        if(tracked) viewer.trackedEntity=tracked.entity;
+        setStatus('Simulation updated to '+date+' '+time+' UTC.');
+      };
+      // Ground station camera control
+      $('stationButton').onclick=()=>{
+        stopTracking();
+        viewer.selectedEntity=undefined;
+        const gs=groundStations[Number($('stationSelect').value)];
+        const gsPos=Cesium.Cartesian3.fromDegrees(gs.lon,gs.lat,gs.alt);
+        viewer.camera.lookAt(gsPos,new Cesium.Cartesian3(900000,-700000,650000));
+      };
+      $('unlockButton').onclick=()=>{
+        stopTracking();
+        viewer.selectedEntity=undefined;
+      };
+      // Initial camera view
+      viewer.camera.setView({
+        destination:Cesium.Cartesian3.fromDegrees(0,0,27000000),
+        orientation:{heading:0,pitch:Cesium.Math.toRadians(-90),roll:0}
+      });
+      // Refresh links every clock tick to keep up with the 60x simulation
+      viewer.clock.onTick.addEventListener(updateLinks);
+      for(const id of ['tx_w','tx_gain_db','freq_mhz','rx_gain_db','n0_j','bw_mhz'])
+        $(id).addEventListener('input',updateLinks);
+      // Assignments 6 and 7: GSD, camera footprint and onboard tile processing
+      const imagingInputs=['pixsize','p_width','p_height','focal','opCount','gops','tileRows','tileCols'];
+      let config=Object.fromEntries(imagingInputs.map(id=>[id,Number($(id).value)]));
+      let imagingSatellite=null, footprintCache={}, footprintError='';
+      const ellipsoid=Cesium.Ellipsoid.WGS84;
+      const capturedFrames=[];
+      let nextCapture=null, processorFree=0, lastTime=null, captureInterval=0;
+      const MAX_TILES=1600, TILES_PER_RENDER=256;
+
+      function updateImagingSatellites() {
+        const select=$('imagingSatellite');
+        select.replaceChildren(new Option('Off',''));
+        for(const s of satellites) if(s.kind==='LEO') select.add(new Option(s.name,s.id));
+        if(imagingSatellite && !satellites.includes(imagingSatellite)) {
+          imagingSatellite=null;
+          clearFrames();
+        }
+        select.value=imagingSatellite?String(imagingSatellite.id):'';
+      }
+      // Calculate GSD and orient the footprint along the ground track.
+      function footprintAt(time) {
+        if(!imagingSatellite) return null;
+        const position=imagingSatellite.samples, satPos=position.getValue(time);
+        if(!satPos) return null;
+        const ground=ellipsoid.scaleToGeodeticSurface(satPos);
+        if(!ground) return null;
+        const altitude=Cesium.Cartographic.fromCartesian(satPos).height;
+        if(!Number.isFinite(altitude) || altitude<=0) return null;
+        const gsd=altitude*config.pixsize*1e-6/config.focal;
+        const width=gsd*config.p_width, height=gsd*config.p_height;
+        if(Math.max(width,height)>1000000) throw new Error('Footprint too large; increase focal length.');
+        const before=position.getValue(Cesium.JulianDate.addSeconds(time,-1,new Cesium.JulianDate()));
+        const after=position.getValue(Cesium.JulianDate.addSeconds(time,1,new Cesium.JulianDate()));
+        const a=ellipsoid.scaleToGeodeticSurface(before??satPos);
+        const b=ellipsoid.scaleToGeodeticSurface(after??satPos);
+        if(!a || !b) return null;
+        const along=Cesium.Cartesian3.subtract(b,a,new Cesium.Cartesian3());
+        const z=ellipsoid.geodeticSurfaceNormal(ground,new Cesium.Cartesian3());
+        const x=Cesium.Cartesian3.cross(along,z,new Cesium.Cartesian3());
+        const seconds=Number(!!before)+Number(!!after);
+        const speed=seconds?Cesium.Cartesian3.magnitude(x)/seconds:0;
+        if(!Number.isFinite(speed) || speed<0.001) return null;
+        Cesium.Cartesian3.normalize(x,x);
+        const y=Cesium.Cartesian3.cross(z,x,new Cesium.Cartesian3());
+        const M=new Cesium.Matrix3(x.x,y.x,z.x,x.y,y.y,z.y,x.z,y.z,z.z);
+        const matrix=Cesium.Matrix4.fromRotationTranslation(M,ground);
+        const corners=[[-width/2,-height/2],[width/2,-height/2],[width/2,height/2],[-width/2,height/2]]
+          .map(([u,v])=>Cesium.Matrix4.multiplyByPoint(matrix,new Cesium.Cartesian3(u,v,0),new Cesium.Cartesian3()));
+        return {satPos,corners,altitude,gsd,width,height,speed,dt:height/speed};
+      }
+      // Share one footprint calculation between graphics and the readout.
+      function computeFootprint(time) {
+        if(footprintCache.time && Cesium.JulianDate.equals(footprintCache.time,time)) return footprintCache.value;
+        let value=null;
+        try {value=footprintAt(time);footprintError='';}
+        catch(error) {footprintError=error.message;}
+        footprintCache={time:time.clone(),value};
+        return value;
+      }
+      const visibleFootprint=time=>$('showFootprint').checked?computeFootprint(time):null;
+      viewer.entities.add({name:'Camera footprint',polygon:{
+        show:new Cesium.CallbackProperty(time=>!!visibleFootprint(time),false),
+        hierarchy:new Cesium.CallbackProperty(time=>{
+          const fp=visibleFootprint(time);
+          return fp?new Cesium.PolygonHierarchy(fp.corners):undefined;
+        },false),material:Cesium.Color.YELLOW.withAlpha(0.35),zIndex:2
+      }});
+      const dashMat=new Cesium.PolylineDashMaterialProperty({color:Cesium.Color.YELLOW});
+      for(let i=0;i<4;i++) viewer.entities.add({polyline:{
+        show:new Cesium.CallbackProperty(time=>!!visibleFootprint(time),false),
+        positions:new Cesium.CallbackProperty(time=>{
+          const fp=visibleFootprint(time);
+          return fp?[ellipsoid.scaleToGeodeticSurface(fp.corners[i]),fp.satPos]:[];
+        },false),width:2,material:dashMat,depthFailMaterial:dashMat,arcType:Cesium.ArcType.NONE
+      }});
+
+      // Reset imaging history without changing the orbital simulation clock.
+      function removeFrame(frame) {frame.tiles.forEach(tile=>viewer.entities.remove(tile));}
+      function clearFrames() {
+        capturedFrames.forEach(removeFrame);
+        capturedFrames.length=0;
+        nextCapture=lastTime=null;
+        processorFree=captureInterval=0;
+        footprintCache={};
+        footprintError='';
+      }
+      // Capture a frame and subdivide it into tiles (Assignment 7).
+      function captureFrame(t) {
+        const fp=computeFootprint(timeAt(t));
+        if(!fp || !Number.isFinite(fp.dt) || fp.dt<=0) return false;
+        const rows=config.tileRows, cols=config.tileCols, corners=fp.corners;
+        const lerp=(a,b,f)=>Cesium.Cartesian3.lerp(a,b,f,new Cesium.Cartesian3());
+        const point=(f,g)=>lerp(lerp(corners[0],corners[3],f),lerp(corners[1],corners[2],f),g);
+        // Limit retained graphics; discarded graphics do not cancel queued processing.
+        while(capturedFrames.length>=Math.floor(MAX_TILES/(rows*cols))) removeFrame(capturedFrames.shift());
+        const frame={tiles:[],processed:0,tileTime:config.opCount/config.gops,
+          start:Math.max(t,processorFree)};
+        capturedFrames.push(frame);
+        for(let i=0;i<rows;i++) for(let j=0;j<cols;j++) {
+          const f0=i/rows,f1=(i+1)/rows,g0=j/cols,g1=(j+1)/cols;
+          frame.tiles.push(viewer.entities.add({name:'Image tile',polygon:{
+            hierarchy:[point(f0,g0),point(f0,g1),point(f1,g1),point(f1,g0)],
+            material:Cesium.Color.VIOLET.withAlpha(0.3),zIndex:1
+          }}));
+        }
+        processorFree=frame.start+frame.tiles.length*frame.tileTime;
+        captureInterval=fp.dt;
+        nextCapture=t+captureInterval;
+        return true;
+      }
+      // Advance tile completion using simulated time, not rendering speed.
+      function updateTileProcessing(now) {
+        for(const frame of capturedFrames) {
+          const done=Math.min(frame.tiles.length,Math.floor((now-frame.start)/frame.tileTime));
+          while(frame.processed<done) {
+            frame.tiles[frame.processed].polygon.material=Cesium.Color.BLUE.withAlpha(0.6);
+            frame.processed++;
+          }
+        }
+      }
+      viewer.scene.preRender.addEventListener((scene,time)=>{
+        if(!imagingSatellite || !$('processTiles').checked) return;
+        try {
+          const now=Cesium.JulianDate.secondsDifference(time,start);
+          // Restart the history after rewinding or jumping far forward.
+          if((lastTime!==null && now<lastTime) ||
+            (nextCapture!==null && now-nextCapture>20*captureInterval)) clearFrames();
+          lastTime=now;
+          const tiles=config.tileRows*config.tileCols;
+          for(let n=0;n+tiles<=TILES_PER_RENDER;n+=tiles) {
+            const t=nextCapture??now;
+            if(t>now || !captureFrame(t)) break;
+          }
+          updateTileProcessing(now);
+        } catch(error) {
+          $('processTiles').checked=false;
+          clearFrames();
+          setStatus('Image processing stopped: '+error.message);
+        }
+      });
+      // Display the camera and processor performance.
+      function updateImagingInfo() {
+        const fp=computeFootprint(viewer.clock.currentTime);
+        const tileTime=config.opCount/config.gops;
+        const frameTime=tileTime*config.tileRows*config.tileCols;
+        $('imagingInfo').textContent=!imagingSatellite?'Select a loaded LEO satellite.':!fp?
+          footprintError||'Imaging geometry unavailable.':[
+          'Altitude: '+(fp.altitude/1000).toFixed(3)+' km',
+          'GSD: '+fp.gsd.toFixed(3)+' m/px',
+          'Footprint: '+(fp.width/1000).toFixed(3)+' × '+(fp.height/1000).toFixed(3)+' km',
+          'Capture interval: '+fp.dt.toFixed(3)+' s',
+          'Processing time: '+tileTime.toFixed(3)+' s/tile; '+frameTime.toFixed(3)+' s/frame',
+          'Processor: '+(frameTime<=fp.dt?'Keeps up':'Backlog grows')+' (current cadence)'
+        ].join('\n');
+      }
+      function resetImaging() {clearFrames();updateImagingInfo();}
+      $('imagingSatellite').onchange=()=>{
+        imagingSatellite=satellites.find(s=>String(s.id)===$('imagingSatellite').value && s.kind==='LEO')||null;
+        resetImaging();
+      };
+      $('applyImaging').onclick=()=>{
+        for(const id of imagingInputs) {
+          const input=$(id);
+          if(input.value==='' || !input.validity.valid || !Number.isFinite(Number(input.value))) {
+            setStatus('Invalid imaging parameter: '+id+'.');
+            return;
+          }
+        }
+        config=Object.fromEntries(imagingInputs.map(id=>[id,Number($(id).value)]));
+        resetImaging();
+        setStatus('Imaging parameters applied.');
+      };
+      $('processTiles').onchange=$('clearImaging').onclick=resetImaging;
+      setInterval(updateImagingInfo,200);
+      // Initialize the application with ISS, Swift and Terra
+      $('searchButton').disabled=true;
+      setStatus('Loading orbital and spacecraft databases...');
+      await loadLocalDatabase();
+      await loadModelManifest();
+      const failures=[];
+      for(const s of defaults) {
+        setStatus('Loading '+s.name+'...');
+        try {
+          const data=searchOrbitalData(String(s.id)).find(d=>Number(d.NORAD_CAT_ID)===s.id);
+          if(!data) throw new Error('No orbital data found.');
+          await addSatellite(data);
+        } catch(error) {failures.push(s.name);console.warn(error);}
+      }
+      $('searchButton').disabled=false;
+      setStatus(satellites.length+' spacecraft loaded. '+
+        localDatabase.length+' objects in local database.'+
+        (failures.length?' Unable to load: '+failures.join(', '):'')+
+        (!localDatabase.length?' Check that active.json is in the HTML folder.':''));
+    </script>
+  </body>
+</html>
