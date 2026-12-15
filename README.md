@@ -87,7 +87,7 @@ Figure 6. Camera footprint visualization and onboard image tile processing for N
 # Part 2 Addendum
 
 ## Cesium Certification Feedback
-As of December 14, 2026, feedback has not yet been received from the Cesium team regarding the Part 1 submission. As a result, three improvements were incorporated into the application for Part 2 of the final.
+As of December 15, 2026, feedback has not yet been received from the Cesium team regarding the Part 1 submission. As a result, three improvements were incorporated into the application for Part 2 of the final.
 
 ## Improvements and Motivation
 
